@@ -1,0 +1,24 @@
+.venv/
+data/raw/
+data/processed/
+checkpoints/
+__pycache__/
+.pytest_cache/
+.superpowers/
+*.egg-info/
+.venv-laya
+
+# local-only
+release/
+data/processed_v1/
+data/td_ft/
+.claude/
+results/**/*.log
+results/**/*.log.detail
+data/processed_v3/
+data/processed_v4/
+
+# raw evaluation output (write-ups and charts are tracked)
+results/**/*.json
+results/**/*.jsonl
+!results/speed_baseline_none_val.json

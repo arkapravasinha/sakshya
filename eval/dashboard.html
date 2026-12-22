@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EvidenceRace training</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666; --grid: #ececec; --border: #e3e3e3;
+    --s1: #257de0; --s2: #f47230;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --neutral: #9c9c9c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --grid: #2a2a2a; --border: #2e2e2e;
+      --s1: #338ced; --s2: #e76624;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 20px 24px 8px; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .muted { color: var(--ink-2); font-size: 12px; }
+  main { padding: 8px 24px 32px; display: grid; gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .name { font-size: 16px; font-weight: 600; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 9px;
+          border-radius: 999px; border: 1px solid var(--border); color: var(--ink); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .spacer { flex: 1; }
+  button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--border);
+           background: var(--surface); color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--ink-2); }
+  button[disabled] { opacity: .45; cursor: default; }
+  .bar { height: 8px; border-radius: 4px; background: var(--grid); margin: 14px 0 6px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--s1); border-radius: 4px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 12px 0 8px; }
+  .stat .k { color: var(--ink-2); font-size: 12px; }
+  .stat .v { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .legend { display: flex; gap: 16px; color: var(--ink-2); font-size: 12px; margin: 6px 0 2px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw-line { width: 14px; height: 2px; }
+  .sw-dot { width: 8px; height: 8px; border-radius: 50%; }
+  .chart { position: relative; }
+  svg { width: 100%; height: 260px; display: block; }
+  svg text { fill: var(--ink-2); font-size: 11px; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+         border-radius: 6px; padding: 6px 9px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.12);
+         display: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  details { margin-top: 8px; } summary { cursor: pointer; color: var(--ink-2); font-size: 12px; }
+  table { border-collapse: collapse; font-size: 12px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  td, th { padding: 2px 10px 2px 0; text-align: left; }
+  .empty { color: var(--ink-2); padding: 40px; text-align: center; }
+  .msg { font-size: 12px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>EvidenceRace training</h1>
+  <span class="muted" id="updated">loading…</span>
+</header>
+<main id="runs"></main>
+
+<script>
+const STATUS = {
+  running:  { color: "var(--good)",     label: "Running",  icon: "▶" },
+  stopped:  { color: "var(--critical)", label: "Stopped",  icon: "■" },
+  finished: { color: "var(--neutral)",  label: "Finished", icon: "✓" },
+};
+const fmtDur = s => {
+  if (s == null) return "–";
+  s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
+};
+const fmt = (x, d = 4) => x == null ? "–" : Number(x).toFixed(d);
+const ago = t => t ? fmtDur(Date.now() / 1000 - t) + " ago" : "–";
+const msgs = {};
+
+function niceTicks(lo, hi, n = 4) {
+  const span = hi - lo || 1, step0 = span / n, p = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 5, 10].map(k => k * p).find(s => s >= step0);
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+
+function chart(run) {
+  const W = 900, H = 260, L = 48, R = 16, T = 12, B = 28;
+  const tr = run.train, va = run.val;
+  if (!tr.length) return `<div class="empty">Waiting for the first logged step…</div>`;
+  const xs = tr.map(p => p[0]).concat(va.map(p => p[0]));
+  const ys = tr.map(p => p[1]).concat(va.map(p => p[1]));
+  const xMax = Math.max(run.total_steps || 0, ...xs), xMin = 0;
+  let yLo = Math.min(...ys), yHi = Math.max(...ys); const pad = (yHi - yLo) * 0.08 || 0.1;
+  yLo = Math.max(0, yLo - pad); yHi += pad;
+  const X = v => L + (v - xMin) / (xMax - xMin || 1) * (W - L - R);
+  const Y = v => T + (1 - (v - yLo) / (yHi - yLo)) * (H - T - B);
+  let g = "";
+  for (const t of niceTicks(yLo, yHi)) g += `<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/>
+    <text x="${L-6}" y="${Y(t)+4}" text-anchor="end">${t}</text>`;
+  for (const t of niceTicks(0, xMax, 5)) g += `<text x="${X(t)}" y="${H-8}" text-anchor="middle">${t.toLocaleString()}</text>`;
+  const path = tr.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
+  const dots = va.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="4.5" fill="var(--s2)" stroke="var(--surface)" stroke-width="2"/>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-run="${run.name}">
+    ${g}<line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="var(--ink-2)" stroke-opacity=".4"/>
+    <path d="${path}" fill="none" stroke="var(--s1)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+    ${dots}
+    <line class="cross" y1="${T}" y2="${H-B}" stroke="var(--ink-2)" stroke-dasharray="3 3" visibility="hidden" vector-effect="non-scaling-stroke"/>
+    <rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent" class="hit"/>
+  </svg><div class="tip"></div>`;
+}
+
+function bindHover(card, run) {
+  const svg = card.querySelector("svg"); if (!svg) return;
+  const tip = card.querySelector(".tip"), cross = svg.querySelector(".cross"), hit = svg.querySelector(".hit");
+  const vb = svg.viewBox.baseVal, L = 48, R = 16;
+  const xMax = Math.max(run.total_steps || 0, ...run.train.map(p => p[0]), ...run.val.map(p => p[0]));
+  hit.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), sx = (e.clientX - r.left) / r.width * vb.width;
+    const step = (sx - L) / (vb.width - L - R) * xMax;
+    const near = arr => arr.reduce((b, p) => Math.abs(p[0] - step) < Math.abs(b[0] - step) ? p : b, arr[0]);
+    const t = near(run.train), v = run.val.length ? near(run.val) : null;
+    const cx = L + t[0] / xMax * (vb.width - L - R);
+    cross.setAttribute("x1", cx); cross.setAttribute("x2", cx); cross.setAttribute("visibility", "visible");
+    tip.innerHTML = `<b>step ${t[0].toLocaleString()}</b><br>
+      <span style="color:var(--s1)">━</span> train loss ${fmt(t[1])}` +
+      (v ? `<br><span style="color:var(--s2)">●</span> val loss ${fmt(v[1])} <span class="muted">(step ${v[0].toLocaleString()})</span>` : "");
+    tip.style.display = "block";
+    const px = cx / vb.width * r.width;
+    tip.style.left = Math.min(px + 12, r.width - tip.offsetWidth - 4) + "px"; tip.style.top = "10px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); });
+}
+
+async function resumeRun(name) {
+  msgs[name] = "Resuming…"; render(window.__runs || []);
+  const r = await fetch(`/api/resume/${encodeURIComponent(name)}`, { method: "POST" }).then(r => r.json());
+  msgs[name] = r.ok ? `Resumed: ${r.cmd}` : `Could not resume: ${r.error}`;
+  setTimeout(load, 3000);
+}
+
+function render(data) {
+  const root = document.getElementById("runs");
+  if (!data.length) { root.innerHTML = `<div class="card empty">No runs yet. Start one with<br><code>uv run python -m er.train.run --model baseline --out checkpoints/baseline</code></div>`; return; }
+  root.innerHTML = "";
+  for (const run of data) {
+    const st = STATUS[run.status], card = document.createElement("section"); card.className = "card";
+    const cfg = run.config || {};
+    card.innerHTML = `
+      <div class="top">
+        <span class="name">${run.name}</span>
+        <span class="pill"><span class="dot" style="background:${st.color}"></span>${st.icon} ${st.label}</span>
+        ${run.resumes ? `<span class="muted">resumed ${run.resumes}×</span>` : ""}
+        <span class="spacer"></span>
+        <span class="muted">updated ${ago(run.updated)}</span>
+        <button ${run.status === "stopped" ? "" : "disabled"} title="Continue from the last snapshot (resume.pt)">Resume</button>
+      </div>
+      <div class="bar"><div style="width:${run.pct || 0}%"></div></div>
+      <div class="muted">step ${run.step.toLocaleString()} of ${(run.total_steps || 0).toLocaleString()} · ${fmt(run.pct, 1)}%</div>
+      <div class="stats">
+        <div class="stat"><div class="k">Train loss (last ${cfg.log_every || 50} steps)</div><div class="v">${fmt(run.last_loss)}</div></div>
+        <div class="stat"><div class="k">Best val loss</div><div class="v">${fmt(run.best_val)}</div></div>
+        <div class="stat"><div class="k">Time per step</div><div class="v">${run.sec_per_step ? run.sec_per_step.toFixed(2) + " s" : "–"}</div></div>
+        <div class="stat"><div class="k">Time left</div><div class="v">${run.status === "running" ? fmtDur(run.eta_s) : "–"}</div></div>
+        <div class="stat"><div class="k">Training time</div><div class="v">${fmtDur(run.elapsed_s)}</div></div>
+      </div>
+      <div class="legend"><span><i class="sw-line" style="background:var(--s1)"></i>Train loss</span>
+        <span><i class="sw-dot" style="background:var(--s2)"></i>Val loss</span></div>
+      <div class="chart">${chart(run)}</div>
+      ${msgs[run.name] ? `<div class="msg">${msgs[run.name]}</div>` : ""}
+      <details><summary>Table view</summary><table><tr><th>step</th><th>train loss</th></tr>
+        ${run.train.slice(-20).reverse().map(p => `<tr><td>${p[0]}</td><td>${fmt(p[1])}</td></tr>`).join("")}</table>
+        <table><tr><th>step</th><th>val loss</th></tr>${run.val.map(p => `<tr><td>${p[0]}</td><td>${fmt(p[1])}</td></tr>`).join("")}</table>
+        <div class="muted">lr ${cfg.lr ?? "–"} · batch ${cfg.batch_size ?? "–"}×${cfg.grad_accum ?? "–"} · snapshot every ${cfg.save_every ?? "–"} steps · out ${cfg.out_dir ?? "–"}</div>
+      </details>`;
+    card.querySelector("button").onclick = () => resumeRun(run.name);
+    root.appendChild(card); bindHover(card, run);
+  }
+}
+
+async function load() {
+  try {
+    const data = await fetch("/api/runs").then(r => r.json());
+    window.__runs = data; render(data);
+    document.getElementById("updated").textContent = "refreshes every 10 s · " + new Date().toLocaleTimeString();
+  } catch (e) { document.getElementById("updated").textContent = "dashboard server not reachable"; }
+}
+load(); setInterval(load, 10000);
+</script>
+</body>
+</html>

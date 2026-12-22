@@ -1,0 +1,7 @@
+{
+  "median_ms": 47.18143751961179,
+  "p90_ms": 157.89410769939428,
+  "mean_input_tokens": 257.13,
+  "truncation_rate": 0.0,
+  "n": 100
+}
